@@ -6,11 +6,13 @@
   "scripts": {
     "dev": "vite",
     "dev:api": "node scripts/local-api.mjs",
-    "build": "vite build",
+    "build": "node scripts/build-rag-index.mjs --auto && vite build",
     "lint": "eslint . --quiet",
     "lint:fix": "eslint . --fix",
     "typecheck": "tsc -p ./jsconfig.json",
     "preview": "vite preview",
+    "rag:build": "node scripts/build-rag-index.mjs",
+    "rag:test": "node scripts/test-nani.mjs",
     "test:nani": "node scripts/test-nani.mjs"
   },
   "dependencies": {
