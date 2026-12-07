@@ -1,89 +1,71 @@
 /**
- * Prueba local del agente Foundry (Nani) con `az login`.
+ * Prueba local del sistema RAG de Nani (recuperación + generación con Gemini).
+ *
  * Uso:
- *   az login
- *   node scripts/test-nani.mjs "¿Qué tecnologías maneja Luis?"
+ *   npm run rag:test "¿Cuáles son los últimos proyectos de Luis?"
+ *   node scripts/test-nani.mjs --retrieval-only "¿Qué APIs ha hecho?"
  */
-import { DefaultAzureCredential, ClientSecretCredential } from "@azure/identity";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  DEFAULT_CHAT_MODEL,
+  DEFAULT_EMBEDDING_MODEL,
+  generateGeminiAnswer,
+  retrieveContext,
+} from "../api/_lib/rag.js";
+import { loadEnvFiles } from "./env-loader.mjs";
 
-const ENDPOINT =
-  process.env.FOUNDRY_PROJECT_ENDPOINT ||
-  "https://ch73014115-5657-resource.services.ai.azure.com/api/projects/ch73014115-5657";
-const AGENT_NAME = process.env.FOUNDRY_AGENT_NAME || "Nani";
-const AGENT_VERSION = process.env.FOUNDRY_AGENT_VERSION || "1";
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const ROOT = resolve(__dirname, "..");
 
-const question = process.argv[2] || "Tell me what you can help with.";
+loadEnvFiles(ROOT);
 
-const credential =
-  process.env.AZURE_TENANT_ID && process.env.AZURE_CLIENT_ID && process.env.AZURE_CLIENT_SECRET
-    ? new ClientSecretCredential(
-        process.env.AZURE_TENANT_ID,
-        process.env.AZURE_CLIENT_ID,
-        process.env.AZURE_CLIENT_SECRET
-      )
-    : new DefaultAzureCredential();
+const args = process.argv.slice(2);
+const retrievalOnly = args.includes("--retrieval-only");
+const question =
+  args.find((a) => !a.startsWith("--")) || "¿Cuáles son los últimos proyectos y tecnologías de Luis?";
 
-console.log("Endpoint:", ENDPOINT);
-console.log("Agent:", AGENT_NAME, "v" + AGENT_VERSION);
-console.log("Question:", question);
-console.log("---");
+const apiKey = process.env.GEMINI_API_KEY?.trim() || "";
+const chatModel = process.env.GEMINI_CHAT_MODEL || DEFAULT_CHAT_MODEL;
+const embeddingModel = process.env.GEMINI_EMBEDDING_MODEL || DEFAULT_EMBEDDING_MODEL;
 
-try {
-  const token = await credential.getToken("https://ai.azure.com/.default");
-  if (!token?.token) throw new Error("Token vacío");
-  console.log("Token OK (exp:", new Date(token.expiresOnTimestamp).toISOString(), ")");
+async function main() {
+  console.log("Pregunta:", question);
+  console.log("Chat model:", chatModel);
+  console.log("Embedding model:", embeddingModel);
+  console.log("---");
 
-  const url = `${ENDPOINT.replace(/\/$/, "")}/openai/v1/responses`;
-  const body = {
-    input: [{ role: "user", content: question }],
-    agent_reference: {
-      name: AGENT_NAME,
-      version: AGENT_VERSION,
-      type: "agent_reference",
-    },
-  };
-
-  const res = await fetch(url, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${token.token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(body),
+  const { chunks, retrievalMode } = await retrieveContext({
+    query: question,
+    apiKey,
+    embeddingModel,
+    topK: 4,
   });
 
-  const text = await res.text();
-  console.log("HTTP", res.status);
-
-  if (!res.ok) {
-    // Reintenta con el formato del SDK JS (body.agent)
-    const alt = {
-      input: [{ role: "user", content: question }],
-      agent: { name: AGENT_NAME, version: AGENT_VERSION, type: "agent_reference" },
-    };
-    const res2 = await fetch(url, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${token.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(alt),
-    });
-    const text2 = await res2.text();
-    console.log("Retry (js shape) HTTP", res2.status);
-    if (!res2.ok) {
-      console.error("FAIL python shape:", text.slice(0, 800));
-      console.error("FAIL js shape:", text2.slice(0, 800));
-      process.exit(1);
-    }
-    const j2 = JSON.parse(text2);
-    console.log("Response:", j2.output_text || JSON.stringify(j2).slice(0, 500));
-    process.exit(0);
+  console.log("Modo de recuperación:", retrievalMode);
+  console.log("Chunks recuperados:");
+  for (const c of chunks) {
+    console.log(`  - [${c.score}] ${c.title} (${c.id})`);
   }
 
-  const json = JSON.parse(text);
-  console.log("Response:", json.output_text || JSON.stringify(json).slice(0, 800));
-} catch (err) {
-  console.error("ERROR:", err.message || err);
-  process.exit(1);
+  if (retrievalOnly || !apiKey) {
+    if (!apiKey && !retrievalOnly) {
+      console.log("\n(Sin GEMINI_API_KEY: se omitió la llamada de generación a Gemini).");
+    }
+    return;
+  }
+
+  console.log("\nGenerando respuesta con Gemini...");
+  const reply = await generateGeminiAnswer({
+    apiKey,
+    model: chatModel,
+    messages: [{ role: "user", content: question }],
+    contextChunks: chunks,
+  });
+  console.log("\nRespuesta de Nani:\n" + reply);
 }
+
+main().catch((err) => {
+  console.error("ERROR:", err?.message || err);
+  process.exit(1);
+});

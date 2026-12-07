@@ -14,7 +14,7 @@ export default defineConfig({
   },
   server: {
     proxy: {
-      // En dev, /api/chat → scripts/local-api.mjs (az login + Foundry)
+      // En dev, /api/chat → scripts/local-api.mjs (RAG local con Gemini)
       '/api': {
         target: 'http://localhost:8787',
         changeOrigin: true,
