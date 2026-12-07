@@ -61,10 +61,10 @@ export default function About() {
               web eficientes.
             </p>
             <p className="text-lg text-[#94A3B8] leading-relaxed mb-10">
-              Trabajo en el desarrollo de soluciones web completas: estructuración semántica en HTML5 y CSS3/Tailwind, lógica
-              frontend con JavaScript/TypeScript y React, consumo e integración de servicios REST, y persistencia en bases de datos
-              SQL relacionales. Enfoque metódico en buenas prácticas de código, control de versiones con Git y rápida adaptabilidad
-              a nuevas plataformas y ecosistemas empresariales.
+              Trabajo en el desarrollo de soluciones completas: interfaces modernas con JavaScript/TypeScript, React, Next.js y
+              Tailwind CSS; APIs REST y arquitecturas de microservicios con Node.js/Express, Java/Spring Boot y C#/.NET 10; y
+              persistencia en bases de datos SQL (MySQL, SQLite) y NoSQL (MongoDB, Redis). Enfoque metódico en buenas prácticas,
+              contenerización con Docker, control de versiones con Git y rápida adaptabilidad a ecosistemas empresariales.
             </p>
 
             {/* Traits grid */}
