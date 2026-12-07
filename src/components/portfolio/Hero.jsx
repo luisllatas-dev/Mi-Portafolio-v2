@@ -105,9 +105,9 @@ export default function Hero() {
           {/* Quick stats */}
           <div className="mt-12 flex gap-10">
             {[
-            { val: "4+", label: "Proyectos clave" },
-            { val: "15+", label: "Tecnologías" },
-            { val: "4", label: "Certificaciones" }].
+            { val: "7+", label: "Proyectos clave" },
+            { val: "20+", label: "Tecnologías" },
+            { val: "8", label: "Certificaciones" }].
             map((s) =>
             <div key={s.label}>
                 <div className="font-heading text-2xl font-bold text-[#00E5FF] text-glow-cyan">

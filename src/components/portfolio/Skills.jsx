@@ -5,31 +5,31 @@ const CATEGORIES = [
     id: "frontend",
     title: "Frontend",
     accent: "#00E5FF",
-    skills: ["TypeScript", "React", "Tailwind", "HTML", "CSS"],
+    skills: ["TypeScript", "JavaScript", "React", "Next.js", "Angular", "Tailwind", "HTML", "CSS"],
   },
   {
     id: "backend",
     title: "Backend",
     accent: "#00E5FF",
-    skills: ["Node.js", "Express"],
+    skills: ["C# / .NET 10", "Java", "Spring Boot", "Node.js", "Express", "APIs REST", "Microservicios"],
   },
   {
     id: "database",
     title: "Bases de Datos",
     accent: "#00E5FF",
-    skills: ["MongoDB", "MySQL"],
+    skills: ["MongoDB", "Redis", "MySQL", "SQLite"],
   },
   {
     id: "ia",
     title: "Agentes IA",
     accent: "#7C3AED",
-    skills: ["Claude Code","GitHub Copilot", "MCP"],
+    skills: ["Claude Code", "GitHub Copilot", "MCP"],
   },
   {
     id: "herramientas",
     title: "Herramientas",
     accent: "#00ff77",
-    skills: ["Docker", "Vercel", "Postman", "Git", "GitHub", "Figma"],
+    skills: ["Docker", "Nginx", "RabbitMQ", "Scalar / OpenAPI", "Postman", "Git", "GitHub", "Vercel", "Figma"],
   },
 ];
 
@@ -63,7 +63,11 @@ export default function Skills() {
         {/* Bento grid */}
         <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-5">
           {CATEGORIES.map((cat, idx) => (
-            <RevealSection key={cat.id} delay={0.1 * idx} className="h-full">
+            <RevealSection
+              key={cat.id}
+              delay={0.1 * idx}
+              className={`h-full ${idx === CATEGORIES.length - 1 ? "sm:col-span-2 lg:col-span-4" : ""}`}
+            >
               <div
                 className="group relative h-full p-6 rounded-xl border bg-[#08080A]/60 backdrop-blur-sm transition-all duration-300 hover:bg-[#08080A]/80"
                 style={{ borderColor: `${cat.accent}20` }}
