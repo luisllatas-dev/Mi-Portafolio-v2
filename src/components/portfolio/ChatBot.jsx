@@ -3,7 +3,7 @@ import { Bot, X, Send, Trash2 } from "lucide-react";
 
 const MAX_QUESTIONS = 5;
 const STORAGE_KEY = "nani_chat_state";
-// Backend Azure (Managed Identity) o fallback local/Vercel
+// API RAG propia con Gemini en Vercel (/api/chat) o backend externo
 const CHAT_API = import.meta.env.VITE_CHAT_API_URL || "/api/chat";
 
 const loadState = () => {
@@ -36,7 +36,7 @@ const WELCOME = {
 
 const SUGGESTIONS = [
   "¿Qué tecnologías maneja Luis?",
-  "¿En qué proyectos ha trabajado?",
+  "¿Cuáles son sus últimos proyectos?",
   "¿Cómo puedo contactarlo?",
 ];
 
@@ -168,7 +168,7 @@ export default function ChatBot() {
                 className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}
               >
                 <div
-                  className={`max-w-[85%] px-3 py-2 rounded-xl text-sm leading-relaxed ${
+                  className={`max-w-[85%] px-3 py-2 rounded-xl text-sm leading-relaxed whitespace-pre-wrap ${
                     m.role === "user"
                       ? "bg-[#7C3AED]/25 border border-[#7C3AED]/40 text-[#F0F4F8]"
                       : "bg-[#00E5FF]/10 border border-[#00E5FF]/25 text-[#94A3B8]"

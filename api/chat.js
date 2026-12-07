@@ -1,13 +1,18 @@
-import { ClientSecretCredential, DefaultAzureCredential } from "@azure/identity";
+import {
+  DEFAULT_CHAT_MODEL,
+  DEFAULT_EMBEDDING_MODEL,
+  DEFAULT_TOP_K,
+  generateGeminiAnswer,
+  retrieveContext,
+} from "./_lib/rag.js";
 
-const ENDPOINT = process.env.FOUNDRY_PROJECT_ENDPOINT;
-const AGENT_NAME = process.env.FOUNDRY_AGENT_NAME || "Nani";
-const AGENT_VERSION = process.env.FOUNDRY_AGENT_VERSION || "1";
-const TENANT_ID = process.env.AZURE_TENANT_ID;
-const CLIENT_ID = process.env.AZURE_CLIENT_ID;
-const CLIENT_SECRET = process.env.AZURE_CLIENT_SECRET;
+const MAX_QUESTIONS = Number(process.env.CHAT_MAX_QUESTIONS || 5);
+const IP_WINDOW_MS = 10 * 60 * 1000;
+const IP_MAX_REQUESTS = Number(process.env.CHAT_IP_RATE_LIMIT || 25);
 
-const hasServicePrincipal = Boolean(TENANT_ID && CLIENT_ID && CLIENT_SECRET);
+const ipBuckets = new Map();
+
+export const config = { maxDuration: 60 };
 
 function resolveAllowedOrigin(requestOrigin) {
   const configured = (process.env.SITE_ORIGIN || "*")
@@ -24,49 +29,33 @@ function resolveAllowedOrigin(requestOrigin) {
   return configured[0] || "*";
 }
 
-const MAX_QUESTIONS = Number(process.env.CHAT_MAX_QUESTIONS || 5);
-
-export const config = { maxDuration: 60 };
-
-function getCredential() {
-  if (hasServicePrincipal) {
-    return new ClientSecretCredential(TENANT_ID, CLIENT_ID, CLIENT_SECRET);
+function getClientIp(req) {
+  const forwarded = req.headers["x-forwarded-for"];
+  if (typeof forwarded === "string" && forwarded.trim()) {
+    return forwarded.split(",")[0].trim();
   }
-  // Local/dev: requiere `az login` (no funciona en Vercel)
-  return new DefaultAzureCredential();
+  return req.socket?.remoteAddress || "unknown";
 }
 
-function extractReply(json) {
-  if (!json) return null;
-  if (typeof json.output_text === "string" && json.output_text.trim()) {
-    return json.output_text.trim();
+function isIpRateLimited(ip) {
+  const now = Date.now();
+  const timestamps = (ipBuckets.get(ip) || []).filter((ts) => now - ts < IP_WINDOW_MS);
+  if (timestamps.length >= IP_MAX_REQUESTS) {
+    ipBuckets.set(ip, timestamps);
+    return true;
   }
-  const parts = [];
-  const walk = (node) => {
-    if (!node || typeof node !== "object") return;
-    if (
-      typeof node.text === "string" &&
-      node.text.trim() &&
-      (node.type === "output_text" || node.type === "text" || !node.type)
-    ) {
-      parts.push(node.text.trim());
-      return;
+  timestamps.push(now);
+  ipBuckets.set(ip, timestamps);
+
+  // Limpieza simple para evitar crecimiento ilimitado en instancias cálidas
+  if (ipBuckets.size > 500) {
+    for (const [key, list] of ipBuckets.entries()) {
+      if (list.every((ts) => now - ts >= IP_WINDOW_MS)) {
+        ipBuckets.delete(key);
+      }
     }
-    if (Array.isArray(node)) {
-      node.forEach(walk);
-      return;
-    }
-    if (Array.isArray(node.content)) node.content.forEach(walk);
-    if (Array.isArray(node.output)) node.output.forEach(walk);
-  };
-  walk(json.output || json);
-  const joined = parts.join("\n").trim();
-  return (
-    joined
-      .replace(/\s*\S*filecite\S*.*$/su, "")
-      .replace(/\[\d+[†\u2020][^\]]*\]/g, "")
-      .trim() || null
-  );
+  }
+  return false;
 }
 
 export default async function handler(req, res) {
@@ -77,9 +66,10 @@ export default async function handler(req, res) {
   if (req.method === "OPTIONS") return res.status(204).end();
   if (req.method !== "POST") return res.status(405).json({ error: "Método no permitido" });
 
-  if (!ENDPOINT) {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) {
     return res.status(503).json({
-      error: "Falta FOUNDRY_PROJECT_ENDPOINT. Configura el endpoint de Foundry.",
+      error: "Falta GEMINI_API_KEY en las variables de entorno del servidor.",
     });
   }
 
@@ -111,73 +101,45 @@ export default async function handler(req, res) {
     });
   }
 
+  const ip = getClientIp(req);
+  if (isIpRateLimited(ip)) {
+    return res.status(429).json({
+      error: "Demasiadas consultas en poco tiempo. Intenta de nuevo en unos minutos.",
+      limitReached: false,
+    });
+  }
+
   try {
-    const credential = getCredential();
-    const token = await credential.getToken("https://ai.azure.com/.default");
-    if (!token?.token) throw new Error("No se pudo obtener token de Azure");
+    const chatModel = process.env.GEMINI_CHAT_MODEL || DEFAULT_CHAT_MODEL;
+    const embeddingModel = process.env.GEMINI_EMBEDDING_MODEL || DEFAULT_EMBEDDING_MODEL;
+    const topK = Number(process.env.RAG_TOP_K || DEFAULT_TOP_K);
 
-    const input = messages
-      .filter((m) => m.role === "user" || m.role === "assistant")
-      .map((m) => ({ role: m.role, content: String(m.content).slice(0, 2000) }));
+    const { chunks, retrievalMode } = await retrieveContext({
+      query: question,
+      apiKey,
+      embeddingModel,
+      topK,
+    });
 
-    const url = `${ENDPOINT.replace(/\/$/, "")}/openai/v1/responses`;
-
-    const makeBody = (shape) =>
-      shape === "python"
-        ? {
-            input,
-            agent_reference: {
-              name: AGENT_NAME,
-              version: AGENT_VERSION,
-              type: "agent_reference",
-            },
-          }
-        : {
-            input,
-            agent: { name: AGENT_NAME, type: "agent_reference", version: AGENT_VERSION },
-          };
-
-    const callFoundry = async (shape) => {
-      const r = await fetch(url, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${token.token}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(makeBody(shape)),
-      });
-      const text = await r.text();
-      let json = null;
-      try {
-        json = JSON.parse(text);
-      } catch {
-        /* body no JSON */
-      }
-      return { ok: r.ok, status: r.status, json, text };
-    };
-
-    let result = await callFoundry("python");
-    if (!result.ok && result.status === 400) {
-      result = await callFoundry("js");
-    }
-
-    if (!result.ok) {
-      console.error("Foundry error", result.status, result.text?.slice(0, 500));
-      return res.status(502).json({
-        error: "El asistente no pudo responder en este momento.",
-      });
-    }
-
-    const reply = extractReply(result.json) || "No pude generar una respuesta.";
+    const reply = await generateGeminiAnswer({
+      apiKey,
+      model: chatModel,
+      messages,
+      contextChunks: chunks,
+    });
 
     return res.status(200).json({
       reply,
       asked: asked + 1,
       maxQuestions: MAX_QUESTIONS,
       limitReached: asked + 1 >= MAX_QUESTIONS,
+      retrievalMode,
+      sources: chunks.map((c) => c.title),
     });
   } catch (err) {
-    console.error("Chat API error:", err?.message || err);
-    return res.status(500).json({ error: "Error interno del asistente." });
+    console.error("Gemini RAG API error:", err?.message || err);
+    return res.status(502).json({
+      error: "El asistente no pudo responder en este momento.",
+    });
   }
 }
