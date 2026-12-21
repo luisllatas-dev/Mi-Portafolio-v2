@@ -64,6 +64,7 @@ const PROJECTS = [
     glitch: true,
     tag: "SYSTEM_SUPPORT",
     repoUrl: "https://github.com/luisllatas-dev/sistema-soporte",
+    demoUrl: "http://3.138.113.34/login",
   },
   {
     id: "barberia",

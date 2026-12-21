@@ -34,7 +34,7 @@ Los últimos proyectos más recientes publicados por Luis en GitHub (https://git
 1. **Gestión de Citas Médicas API (`GestionCitasAPI`, Dic 2026):** Web API REST en **C# / .NET 10** con arquitectura por capas, 8 reglas de negocio, middleware global RFC 7807 y documentación interactiva OpenAPI + Scalar (https://github.com/luisllatas-dev/GestionCitasAPI).
 2. **Megashop — Arquitectura NoSQL Políglota (`megashop-nosql-mongodb-redis`, Dic 2026):** Persistencia híbrida con **MongoDB 7.0** (5 colecciones BSON con `$jsonSchema` y 14 índices) y **Redis Stack 7.2** con TTL (tracking GPS y OTP), 260 registros, Docker y demo interactiva en GitHub Pages (https://luisllatas-dev.github.io/megashop-nosql-mongodb-redis/).
 3. **Omnitron — Plataforma E-Commerce en Microservicios (`Proyecto_Omnitron`, Nov 2026):** Microservicios en **Node.js / Express**, **MongoDB**, **Nginx API Gateway**, **React + Tailwind CSS** y Docker Compose con entrega protegida en Google Drive (https://github.com/luisllatas-dev/Proyecto_Omnitron).
-4. **Proyectos previos destacados en el portafolio:** Sistema de Soporte Técnico Empresarial (`sistema-soporte`, Java / Spring Boot / RabbitMQ), MVP Barbería Clásica (`barberia-clasica-reservas`, Next.js / TypeScript / SQLite), Sistema de Punto de Venta POS (`Sistema-de-Punto-de-Venta-para-Bodega`, React / Node.js / SQLite) y Sistema de Reservas de Restaurant.
+4. **Proyectos previos destacados en el portafolio:** Sistema de Soporte Técnico Empresarial (`sistema-soporte`, Java / Spring Boot / RabbitMQ — demo en vivo: http://3.138.113.34/login), MVP Barbería Clásica (`barberia-clasica-reservas`, Next.js / TypeScript / SQLite), Sistema de Punto de Venta POS (`Sistema-de-Punto-de-Venta-para-Bodega`, React / Node.js / SQLite) y Sistema de Reservas de Restaurant.
 
 ## Proyecto 01: Gestión de Citas Médicas API (.NET 10 / C#)
 - **Repositorio GitHub:** https://github.com/luisllatas-dev/GestionCitasAPI
@@ -69,6 +69,7 @@ Los últimos proyectos más recientes publicados por Luis en GitHub (https://git
 
 ## Proyecto 04: Sistema de Gestión de Solicitudes de Soporte Técnico (Java / Spring Boot)
 - **Repositorio principal:** https://github.com/luisllatas-dev/sistema-soporte
+- **Demo en vivo:** http://3.138.113.34/login
 - **Microservicios relacionados:** `frontend_solicitudes_app` (React 18), `microservicio_auth_service` (Spring Security), `microservicio_notification_service`.
 - **Stack técnico:** Java 21, Spring Boot 3.4, Spring Security 6, Spring Data JPA / Hibernate, MySQL, SQL Server, JWT, BCrypt, RabbitMQ, React 18, Docker, Docker Compose, Kubernetes.
 - **Descripción:** Proyecto liderado y desarrollado por Luis para gestionar el ciclo completo de tickets de soporte técnico: creación, asignación, seguimiento de estados, observaciones, control de usuarios y notificaciones.
