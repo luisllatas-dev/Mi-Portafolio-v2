@@ -11,12 +11,6 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-  DEFAULT_EMBEDDING_DIMS,
-  DEFAULT_EMBEDDING_MODEL,
-  embedText,
-  splitMarkdownIntoChunks,
-} from "../api/_lib/rag.js";
 import { loadEnvFiles } from "./env-loader.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -26,6 +20,18 @@ loadEnvFiles(ROOT);
 
 const KNOWLEDGE_PATH = resolve(ROOT, "api/_data/cv-knowledge.md");
 const INDEX_PATH = resolve(ROOT, "api/_data/rag-index.json");
+const INDEX_MODULE_PATH = resolve(ROOT, "api/_data/rag-index.js");
+
+if (!existsSync(INDEX_MODULE_PATH)) {
+  writeFileSync(INDEX_MODULE_PATH, "export default null;\n", "utf8");
+}
+
+const {
+  DEFAULT_EMBEDDING_DIMS,
+  DEFAULT_EMBEDDING_MODEL,
+  embedText,
+  splitMarkdownIntoChunks,
+} = await import("../api/_lib/rag.js");
 
 const lexicalOnly = process.argv.includes("--lexical-only");
 const requireEmbeddings = process.argv.includes("--require-embeddings");
@@ -33,6 +39,16 @@ const autoMode = process.argv.includes("--auto");
 const apiKey = process.env.GEMINI_API_KEY?.trim() || "";
 const embeddingModel = process.env.GEMINI_EMBEDDING_MODEL || DEFAULT_EMBEDDING_MODEL;
 const dimensions = Number(process.env.RAG_EMBEDDING_DIMS || DEFAULT_EMBEDDING_DIMS);
+
+function writeIndexArtifacts(payload) {
+  const serialized = JSON.stringify(payload, null, 2);
+  writeFileSync(INDEX_PATH, `${serialized}\n`, "utf8");
+  writeFileSync(
+    INDEX_MODULE_PATH,
+    `// Auto-generado por scripts/build-rag-index.mjs — no editar manualmente.\nexport default ${serialized};\n`,
+    "utf8"
+  );
+}
 
 async function main() {
   const markdown = readFileSync(KNOWLEDGE_PATH, "utf8");
@@ -44,7 +60,15 @@ async function main() {
   }
 
   if (autoMode && !apiKey && existsSync(INDEX_PATH)) {
-    return;
+    try {
+      const existing = JSON.parse(readFileSync(INDEX_PATH, "utf8"));
+      if (existing?.sourceHash === sourceHash && Array.isArray(existing?.chunks) && existing.chunks.length > 0) {
+        writeIndexArtifacts(existing);
+        return;
+      }
+    } catch {
+      /* regenerar índice léxico actualizado */
+    }
   }
 
   if (autoMode && existsSync(INDEX_PATH)) {
@@ -56,6 +80,7 @@ async function main() {
         existing?.embeddingModel === embeddingModel &&
         existing?.dimensions === dimensions
       ) {
+        writeIndexArtifacts(existing);
         console.log("RAG index ya actualizado (sin cambios en cv-knowledge.md).");
         return;
       }
@@ -121,9 +146,9 @@ async function main() {
     chunks,
   };
 
-  writeFileSync(INDEX_PATH, JSON.stringify(output, null, 2) + "\n", "utf8");
+  writeIndexArtifacts(output);
   console.log(
-    `Índice guardado en api/_data/rag-index.json (${chunks.length} chunks, embeddings: ${hasEmbeddings ? "sí" : "no"}).`
+    `Índice guardado en api/_data/rag-index.{json,js} (${chunks.length} chunks, embeddings: ${hasEmbeddings ? "sí" : "no"}).`
   );
 }
 
