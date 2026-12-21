@@ -1,9 +1,18 @@
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import bundledRagIndex from "../_data/rag-index.js";
 
 export const DEFAULT_CHAT_MODEL = process.env.GEMINI_CHAT_MODEL || "gemini-4-hydrogen";
+export const DEFAULT_FALLBACK_CHAT_MODELS = [
+  "gemini-4-hydrogen",
+  "gemini-helium",
+  "gemini-3.8-flash",
+  "gemini-3.5-flash-lite",
+];
 export const DEFAULT_EMBEDDING_MODEL = process.env.GEMINI_EMBEDDING_MODEL || "gemini-embedding-2";
 export const DEFAULT_EMBEDDING_DIMS = Number(process.env.RAG_EMBEDDING_DIMS || 768);
-export const DEFAULT_TOP_K = Number(process.env.RAG_TOP_K || 4);
+export const DEFAULT_TOP_K = Number(process.env.RAG_TOP_K || 5);
+export const DEFAULT_MAX_OUTPUT_TOKENS = Number(process.env.GEMINI_MAX_OUTPUT_TOKENS || 8192);
 
 const GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
 
@@ -180,29 +189,73 @@ export function lexicalScore(query, docTitle, docContent) {
   return Math.min(1, score / (uniqueQuery.size * 2.5));
 }
 
+function isValidIndexObject(candidate) {
+  return Array.isArray(candidate?.chunks) && candidate.chunks.length > 0;
+}
+
+function tryReadTextFromCandidates(relativeFile) {
+  const candidates = [
+    () => new URL(`../_data/${relativeFile}`, import.meta.url),
+    () => new URL(`./_data/${relativeFile}`, import.meta.url),
+    () => resolve(process.cwd(), "api/_data", relativeFile),
+  ];
+
+  for (const getPath of candidates) {
+    try {
+      const content = readFileSync(getPath(), "utf8");
+      if (content) return content;
+    } catch {
+      /* probar siguiente ruta candidata */
+    }
+  }
+  return null;
+}
+
 export function loadRagIndex() {
   if (cachedIndex) return cachedIndex;
 
-  try {
-    const raw = readFileSync(new URL("../_data/rag-index.json", import.meta.url), "utf8");
-    const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed?.chunks) && parsed.chunks.length > 0) {
-      cachedIndex = parsed;
-      return cachedIndex;
+  let diskIndex = null;
+  const rawJson = tryReadTextFromCandidates("rag-index.json");
+  if (rawJson) {
+    try {
+      const parsed = JSON.parse(rawJson);
+      if (isValidIndexObject(parsed)) {
+        diskIndex = parsed;
+      }
+    } catch {
+      /* JSON inválido: continuar con índice empaquetado */
     }
-  } catch {
-    // Fallback al Markdown directo si aún no existe rag-index.json
   }
 
-  const md = readFileSync(new URL("../_data/cv-knowledge.md", import.meta.url), "utf8");
-  cachedIndex = {
-    version: 1,
-    embeddingModel: null,
-    dimensions: 0,
-    hasEmbeddings: false,
-    chunks: splitMarkdownIntoChunks(md).map((c) => ({ ...c, embedding: null })),
-  };
-  return cachedIndex;
+  const bundled = isValidIndexObject(bundledRagIndex) ? bundledRagIndex : null;
+
+  if (bundled && diskIndex) {
+    // Priorizar el que tenga embeddings vectoriales si difieren
+    cachedIndex = bundled.hasEmbeddings && !diskIndex.hasEmbeddings ? bundled : diskIndex;
+    return cachedIndex;
+  }
+  if (diskIndex) {
+    cachedIndex = diskIndex;
+    return cachedIndex;
+  }
+  if (bundled) {
+    cachedIndex = bundled;
+    return cachedIndex;
+  }
+
+  const md = tryReadTextFromCandidates("cv-knowledge.md");
+  if (md) {
+    cachedIndex = {
+      version: 1,
+      embeddingModel: null,
+      dimensions: 0,
+      hasEmbeddings: false,
+      chunks: splitMarkdownIntoChunks(md).map((c) => ({ ...c, embedding: null })),
+    };
+    return cachedIndex;
+  }
+
+  throw new Error("No se pudo cargar el índice RAG del CV (rag-index ni cv-knowledge.md).");
 }
 
 export function clearRagIndexCache() {
@@ -244,6 +297,7 @@ export async function embedText({
       "x-goog-api-key": apiKey,
     },
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(15000),
   });
 
   const data = await res.json().catch(() => null);
@@ -334,6 +388,19 @@ export async function retrieveContext({
     });
   }
 
+  // En consultas generales/saludos sin coincidencias léxicas, asegura el resumen de proyectos recientes
+  if (scored[0]?.score === 0) {
+    const projectsOverview = chunks.find((c) => c.id.startsWith("resumen-de-ultimos-proyectos"));
+    if (projectsOverview && !selected.some((c) => c.id === projectsOverview.id)) {
+      selected.push({
+        id: projectsOverview.id,
+        title: projectsOverview.title,
+        content: projectsOverview.content,
+        score: 0,
+      });
+    }
+  }
+
   return { chunks: selected, retrievalMode };
 }
 
@@ -384,48 +451,122 @@ function normalizeContentsForGemini(messages) {
   return merged;
 }
 
-export async function generateGeminiAnswer({
+export function resolveThinkingConfig(modelName, requestedLevel = "low") {
+  const id = String(modelName || "").trim().toLowerCase();
+  const rawLevel = String(requestedLevel ?? "").trim().toLowerCase();
+  if (!rawLevel || rawLevel === "default" || rawLevel === "auto") {
+    return undefined;
+  }
+
+  // Gemini 2.5 y anteriores no admiten thinkingLevel en generateContent
+  if (id.startsWith("gemini-2.") || id.startsWith("gemini-1.")) {
+    return undefined;
+  }
+
+  if (id === "gemini-helium") {
+    const allowed = new Set(["minimal", "low", "medium", "high", "xhigh"]);
+    return { thinkingLevel: allowed.has(rawLevel) ? rawLevel : "low" };
+  }
+
+  if (id === "gemini-4-hydrogen" || id === "gemini-4-neon") {
+    if (rawLevel === "minimal") return { thinkingLevel: "low" };
+    const allowed = new Set(["low", "medium", "high", "xhigh"]);
+    return { thinkingLevel: allowed.has(rawLevel) ? rawLevel : "low" };
+  }
+
+  if (
+    id.startsWith("gemini-4") ||
+    id.startsWith("gemini-3.8") ||
+    id.startsWith("gemini-3.7") ||
+    id.startsWith("gemini-3.1-pro")
+  ) {
+    if (rawLevel === "minimal") return { thinkingLevel: "low" };
+    if (rawLevel === "xhigh") return { thinkingLevel: "high" };
+    const allowed = new Set(["low", "medium", "high"]);
+    return { thinkingLevel: allowed.has(rawLevel) ? rawLevel : "low" };
+  }
+
+  if (id.startsWith("gemini-3.")) {
+    if (rawLevel === "xhigh") return { thinkingLevel: "high" };
+    const allowed = new Set(["minimal", "low", "medium", "high"]);
+    return { thinkingLevel: allowed.has(rawLevel) ? rawLevel : "low" };
+  }
+
+  return undefined;
+}
+
+function isFatalApiKeyError(httpStatus, errorPayload) {
+  if (httpStatus === 401) return true;
+  const serialized = JSON.stringify(errorPayload || "").toLowerCase();
+  return (
+    serialized.includes("api_key_invalid") ||
+    serialized.includes("api key not valid") ||
+    serialized.includes("api key expired") ||
+    serialized.includes("api_key_service_blocked") ||
+    serialized.includes("reported as leaked") ||
+    serialized.includes("unrestricted")
+  );
+}
+
+async function callGeminiGenerateContent({
   apiKey,
-  model = DEFAULT_CHAT_MODEL,
-  messages,
-  contextChunks,
-  thinkingLevel = process.env.GEMINI_THINKING_LEVEL || "low",
+  model,
+  systemText,
+  contents,
+  maxOutputTokens,
+  thinkingLevel,
 }) {
-  const contents = normalizeContentsForGemini(messages);
-  if (contents.length === 0) {
-    throw new Error("No hay mensajes válidos de usuario para enviar a Gemini");
-  }
-
-  const generationConfig = {
-    maxOutputTokens: 1024,
-  };
-  if (model.startsWith("gemini-4")) {
-    generationConfig.thinkingConfig = { thinkingLevel };
-  }
-
+  const thinkingConfig = resolveThinkingConfig(model, thinkingLevel);
   const url = `${GEMINI_API_BASE}/${encodeURIComponent(model)}:generateContent`;
-  const res = await fetch(url, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "x-goog-api-key": apiKey,
-    },
-    body: JSON.stringify({
-      systemInstruction: {
-        parts: [{ text: buildSystemInstruction(contextChunks) }],
-      },
-      contents,
-      generationConfig,
-    }),
-  });
 
-  const data = await res.json().catch(() => null);
-  if (!res.ok) {
-    const msg = data?.error?.message || `Gemini generateContent HTTP ${res.status}`;
-    throw new Error(msg);
+  const doFetch = async (includeThinking) => {
+    const generationConfig = { maxOutputTokens };
+    if (includeThinking && thinkingConfig) {
+      generationConfig.thinkingConfig = thinkingConfig;
+    }
+
+    const res = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": apiKey,
+      },
+      body: JSON.stringify({
+        systemInstruction: {
+          parts: [{ text: systemText }],
+        },
+        contents,
+        generationConfig,
+      }),
+      signal: AbortSignal.timeout(25000),
+    });
+
+    const data = await res.json().catch(() => null);
+    return { res, data };
+  };
+
+  let { res, data } = await doFetch(Boolean(thinkingConfig));
+
+  // Si un modelo rechaza thinkingConfig con HTTP 400, reintenta sin thinkingConfig
+  if (
+    !res.ok &&
+    res.status === 400 &&
+    thinkingConfig &&
+    /thinking/i.test(JSON.stringify(data?.error || ""))
+  ) {
+    ({ res, data } = await doFetch(false));
   }
 
-  const parts = data?.candidates?.[0]?.content?.parts || [];
+  if (!res.ok) {
+    const msg = data?.error?.message || `Gemini generateContent (${model}) HTTP ${res.status}`;
+    const err = new Error(msg);
+    err.httpStatus = res.status;
+    err.fatalAuth = isFatalApiKeyError(res.status, data?.error);
+    throw err;
+  }
+
+  const candidate = data?.candidates?.[0];
+  const parts = candidate?.content?.parts || [];
   const reply = parts
     .filter((p) => typeof p?.text === "string" && p.text.trim() && !p.thought)
     .map((p) => p.text.trim())
@@ -433,8 +574,93 @@ export async function generateGeminiAnswer({
     .trim();
 
   if (!reply) {
-    throw new Error("Gemini no devolvió texto de respuesta");
+    const reason =
+      candidate?.finishReason || data?.promptFeedback?.blockReason || "EMPTY_CANDIDATE";
+    const err = new Error(`Gemini (${model}) no devolvió texto de respuesta (${reason})`);
+    err.httpStatus = 502;
+    err.finishReason = reason;
+    throw err;
   }
 
   return reply;
+}
+
+export async function generateGeminiAnswer({
+  apiKey,
+  model = DEFAULT_CHAT_MODEL,
+  messages,
+  contextChunks,
+  thinkingLevel = process.env.GEMINI_THINKING_LEVEL || "low",
+  maxOutputTokens = DEFAULT_MAX_OUTPUT_TOKENS,
+  fallbackModels,
+}) {
+  const contents = normalizeContentsForGemini(messages);
+  if (contents.length === 0) {
+    throw new Error("No hay mensajes válidos de usuario para enviar a Gemini");
+  }
+
+  const resolvedMaxTokens =
+    Number.isFinite(Number(maxOutputTokens)) && Number(maxOutputTokens) >= 1024
+      ? Number(maxOutputTokens)
+      : 8192;
+
+  const envFallbacks = (process.env.GEMINI_FALLBACK_MODELS || "")
+    .split(",")
+    .map((m) => m.trim())
+    .filter(Boolean);
+
+  const candidateModels = [
+    ...new Set(
+      [
+        model,
+        ...(Array.isArray(fallbackModels)
+          ? fallbackModels
+          : envFallbacks.length > 0
+            ? envFallbacks
+            : DEFAULT_FALLBACK_CHAT_MODELS),
+      ]
+        .map((m) => String(m || "").trim())
+        .filter(Boolean)
+    ),
+  ];
+
+  const systemText = buildSystemInstruction(contextChunks);
+  const errors = [];
+
+  for (let i = 0; i < candidateModels.length; i += 1) {
+    const candidateModel = candidateModels[i];
+    try {
+      return await callGeminiGenerateContent({
+        apiKey,
+        model: candidateModel,
+        systemText,
+        contents,
+        maxOutputTokens: resolvedMaxTokens,
+        thinkingLevel,
+      });
+    } catch (err) {
+      errors.push({ model: candidateModel, err });
+      if (err?.fatalAuth) {
+        const authErr = new Error(err.message);
+        authErr.code = "GEMINI_AUTH_ERROR";
+        authErr.httpStatus = 503;
+        throw authErr;
+      }
+      if (i < candidateModels.length - 1) {
+        console.warn(
+          `Gemini fallback: ${candidateModel} falló (${err?.message || err}); probando ${candidateModels[i + 1]}`
+        );
+      }
+    }
+  }
+
+  const allQuota =
+    errors.length > 0 && errors.every(({ err }) => err?.httpStatus === 429);
+  const lastErr = errors[errors.length - 1]?.err;
+  const finalErr = new Error(
+    lastErr?.message || "Todos los modelos de Gemini fallaron al generar respuesta"
+  );
+  finalErr.code = allQuota ? "GEMINI_QUOTA_EXCEEDED" : "GEMINI_UPSTREAM_ERROR";
+  finalErr.httpStatus = allQuota ? 429 : 502;
+  throw finalErr;
 }

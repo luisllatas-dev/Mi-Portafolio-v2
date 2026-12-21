@@ -73,10 +73,13 @@ export default function ChatBot() {
     const text = (textOverride ?? input).trim();
     if (!text || loading || limitReached) return;
 
+    const prevMessages = messages;
+    const isManualInput = textOverride === undefined;
+
     setError(null);
     setInput("");
 
-    const nextMessages = [...messages, { role: "user", content: text }];
+    const nextMessages = [...prevMessages, { role: "user", content: text }];
     setMessages(nextMessages);
     setLoading(true);
 
@@ -91,7 +94,7 @@ export default function ChatBot() {
       const err = data.detail && typeof data.detail === "object" ? data.detail : data;
 
       if (!res.ok) {
-        if (res.status === 429 || err?.limitReached) {
+        if (err?.limitReached) {
           setAsked(MAX_QUESTIONS);
           setMessages((m) => [
             ...m,
@@ -105,6 +108,10 @@ export default function ChatBot() {
       setMessages((m) => [...m, { role: "assistant", content: data.reply || "…" }]);
       setAsked(data.asked ?? asked + 1);
     } catch (e) {
+      setMessages(prevMessages);
+      if (isManualInput) {
+        setInput(text);
+      }
       setError(e.message);
     } finally {
       setLoading(false);

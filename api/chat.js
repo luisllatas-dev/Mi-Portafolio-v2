@@ -14,17 +14,38 @@ const ipBuckets = new Map();
 
 export const config = { maxDuration: 60 };
 
+function normalizeOrigin(origin) {
+  return typeof origin === "string" ? origin.trim().replace(/\/+$/, "") : "";
+}
+
+function expandOriginVariants(origin) {
+  const clean = normalizeOrigin(origin);
+  if (!clean || clean === "*") return clean ? [clean] : [];
+  try {
+    const u = new URL(clean);
+    const host = u.hostname;
+    const altHost = host.startsWith("www.") ? host.slice(4) : `www.${host}`;
+    const portPart = u.port ? `:${u.port}` : "";
+    return [clean, `${u.protocol}//${altHost}${portPart}`];
+  } catch {
+    return [clean];
+  }
+}
+
 function resolveAllowedOrigin(requestOrigin) {
   const configured = (process.env.SITE_ORIGIN || "*")
     .split(",")
-    .map((s) => s.trim())
+    .map(normalizeOrigin)
     .filter(Boolean);
 
   if (configured.includes("*")) {
     return "*";
   }
-  if (requestOrigin && configured.includes(requestOrigin)) {
-    return requestOrigin;
+
+  const expanded = new Set(configured.flatMap(expandOriginVariants));
+  const normalizedReq = normalizeOrigin(requestOrigin);
+  if (normalizedReq && expanded.has(normalizedReq)) {
+    return normalizedReq;
   }
   return configured[0] || "*";
 }
@@ -59,7 +80,8 @@ function isIpRateLimited(ip) {
 }
 
 export default async function handler(req, res) {
-  res.setHeader("Access-Control-Allow-Origin", resolveAllowedOrigin(req.headers.origin));
+  res.setHeader("Access-Control-Allow-Origin", resolveAllowedOrigin(req.headers?.origin));
+  res.setHeader("Vary", "Origin");
   res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
   res.setHeader("Access-Control-Allow-Headers", "Content-Type");
 
@@ -70,6 +92,7 @@ export default async function handler(req, res) {
   if (!apiKey) {
     return res.status(503).json({
       error: "Falta GEMINI_API_KEY en las variables de entorno del servidor.",
+      code: "MISSING_API_KEY",
     });
   }
 
@@ -137,9 +160,28 @@ export default async function handler(req, res) {
       sources: chunks.map((c) => c.title),
     });
   } catch (err) {
-    console.error("Gemini RAG API error:", err?.message || err);
+    console.error("Gemini RAG API error:", err?.code || "ERROR", err?.message || err);
+
+    if (err?.code === "GEMINI_QUOTA_EXCEEDED" || err?.httpStatus === 429) {
+      return res.status(429).json({
+        error:
+          "El asistente está recibiendo muchas consultas en este momento. Intenta de nuevo en unos segundos.",
+        code: "GEMINI_QUOTA_EXCEEDED",
+        limitReached: false,
+      });
+    }
+
+    if (err?.code === "GEMINI_AUTH_ERROR") {
+      return res.status(503).json({
+        error:
+          "La clave de IA del servidor requiere verificación o actualización en Google AI Studio.",
+        code: "GEMINI_AUTH_ERROR",
+      });
+    }
+
     return res.status(502).json({
-      error: "El asistente no pudo responder en este momento.",
+      error: "El asistente no pudo responder en este momento. Intenta de nuevo en unos segundos.",
+      code: err?.code || "GEMINI_UPSTREAM_ERROR",
     });
   }
 }
